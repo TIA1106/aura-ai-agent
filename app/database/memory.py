@@ -23,6 +23,18 @@ def save_memory(user_id, memory):
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
 
+    # Check whether this memory already exists for this user
+    cursor.execute("""
+        SELECT id FROM user_memory
+        WHERE user_id = ? AND LOWER(TRIM(memory)) = LOWER(TRIM(?))
+    """, (user_id, memory))
+
+    existing_memory = cursor.fetchone()
+
+    if existing_memory:
+        conn.close()
+        return False
+
     cursor.execute("""
         INSERT INTO user_memory (user_id, memory)
         VALUES (?, ?)
@@ -30,6 +42,8 @@ def save_memory(user_id, memory):
 
     conn.commit()
     conn.close()
+
+    return True
     
 def get_memories(user_id):
     conn = sqlite3.connect(DB_NAME)

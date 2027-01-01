@@ -1,16 +1,37 @@
+
 from dotenv import load_dotenv
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_core.messages import (
+    SystemMessage,
+    HumanMessage,
+    AIMessage
+)
+
 from app.agent.state import AgentState
-from langchain_core.messages import SystemMessage
-from app.database.reminders import save_reminder, get_reminders
+from app.database.memory import (
+    save_memory,
+    format_memories
+)
+from app.database.reminders import (
+    save_reminder,
+    get_reminders
+)
+
 import json
-from app.database.memory import format_memories
+import re
 from datetime import datetime
+
 load_dotenv()
 
 llm = ChatGoogleGenerativeAI(
     model="gemini-3.5-flash-lite"
 )
+
+
+# -------------------------------
+# REMINDER FUNCTIONS
+# -------------------------------
+
 def extract_reminder_details(message: str):
 
     current_time = datetime.now().astimezone().isoformat()
@@ -37,7 +58,6 @@ def extract_reminder_details(message: str):
     """
 
     response = llm.invoke(prompt)
-
     content = response.content
 
     if isinstance(content, list):
@@ -51,9 +71,10 @@ def extract_reminder_details(message: str):
         return json.loads(content)
     except (json.JSONDecodeError, TypeError):
         return {
-        "task": None,
-        "reminder_time": None
-    }
+            "task": None,
+            "reminder_time": None
+        }
+
 
 def reminder_node(state: AgentState):
 
@@ -66,26 +87,25 @@ def reminder_node(state: AgentState):
     reminder_time = details["reminder_time"]
 
     if not task or not reminder_time:
-        response = "I couldn't understand the reminder details. Please provide a task and a clear date and time."
-    else:
-        save_reminder(
-            user_id,
-            task,
-            reminder_time
+        response = (
+            "I couldn't understand the reminder details. "
+            "Please provide a task and a clear date and time."
         )
+    else:
+        save_reminder(user_id, task, reminder_time)
 
-        response = f"Got it! I'll remind you to {task} at {reminder_time}."
-
-    from langchain_core.messages import AIMessage
+        response = (
+            f"Got it! I'll remind you to {task} at {reminder_time}."
+        )
 
     return {
         "messages": [AIMessage(content=response)]
     }
-    
+
+
 def list_reminders_node(state: AgentState):
 
     user_id = state["user_id"]
-
     reminders = get_reminders(user_id)
 
     if not reminders:
@@ -104,14 +124,106 @@ def list_reminders_node(state: AgentState):
                 f"\nStatus: {status}\n"
             )
 
-    from langchain_core.messages import AIMessage
-
     return {
         "messages": [AIMessage(content=response)]
     }
-    
-    
+
+
+# -------------------------------
+# MEMORY FUNCTIONS
+# -------------------------------
+
+def extract_memories(message: str):
+
+    prompt = f"""
+    Identify useful long-term facts about the user from this message.
+
+    Extract only facts worth remembering, such as:
+    - Personal preferences
+    - Education and career goals
+    - Skills and interests
+    - Ongoing projects
+
+    Do not extract temporary requests, questions, or casual conversation.
+
+    Return ONLY a JSON list of strings.
+    If there are no useful facts, return [].
+
+    Message: {message}
+    """
+
+    response = llm.invoke(prompt)
+    content = response.content
+
+    if isinstance(content, list):
+        content = "".join(
+            block.get("text", "")
+            for block in content
+            if isinstance(block, dict)
+        )
+
+    try:
+        memories = json.loads(content)
+
+        if not isinstance(memories, list):
+            return []
+
+        return [
+            memory.strip()
+            for memory in memories
+            if isinstance(memory, str) and memory.strip()
+        ]
+
+    except (json.JSONDecodeError, TypeError):
+        return []
+
+
+def memory_extraction_node(state: AgentState):
+
+    user_id = state["user_id"]
+
+    user_messages = [
+        message.content
+        for message in state["messages"]
+        if isinstance(message, HumanMessage)
+    ]
+
+    if not user_messages:
+        return {}
+
+    message = user_messages[-1]
+    memories = extract_memories(message)
+
+    for memory in memories:
+        save_memory(user_id, memory)
+
+    print("Saved memories:", memories)
+
+    return {}
+
+
+def list_memories_node(state: AgentState):
+
+    user_id = state["user_id"]
+    memories = format_memories(user_id)
+
+    response = (
+        f"Here's what I remember about you:\n{memories}"
+    )
+
+    return {
+        "messages": [
+            AIMessage(content=response)
+        ]
+    }
+
+
+# -------------------------------
+# CHATBOT
+# -------------------------------
+
 def chatbot_node(state: AgentState):
+
     messages = state["messages"]
     user_id = state["user_id"]
 
@@ -134,8 +246,15 @@ def chatbot_node(state: AgentState):
 
     response = llm.invoke([system_message] + messages)
 
-    return {"messages": [response]}
-    
+    return {
+        "messages": [response]
+    }
+
+
+# -------------------------------
+# INTENT DETECTION
+# -------------------------------
+
 def intent_detector_node(state: AgentState):
 
     messages = state["messages"]
@@ -151,7 +270,11 @@ def intent_detector_node(state: AgentState):
     - document
     - list_reminders
     - delete_reminder
+    - list_memories
     - update_reminder
+
+    Use list_memories when the user asks what you remember
+    about them or asks to see their saved personal information.
 
     User message: {latest_message}
 
@@ -159,17 +282,17 @@ def intent_detector_node(state: AgentState):
     """
 
     response = llm.invoke(prompt)
-
     content = response.content
 
     if isinstance(content, list):
-            content = "".join(
-        block.get("text", "")
-        for block in content
-        if isinstance(block, dict)
-    )
+        content = "".join(
+            block.get("text", "")
+            for block in content
+            if isinstance(block, dict)
+        )
 
     intent = content.strip().lower()
+
     valid_intents = {
         "general_chat",
         "question",
@@ -178,16 +301,24 @@ def intent_detector_node(state: AgentState):
         "document",
         "list_reminders",
         "delete_reminder",
-        "update_reminder"
+        "update_reminder",
+        "list_memories"
     }
 
     if intent not in valid_intents:
         intent = "general_chat"
+
     print("Detected intent:", intent)
 
     return {
         "intent": intent
     }
+
+
+# -------------------------------
+# ROUTER
+# -------------------------------
+
 def router_node(state: AgentState):
 
     intent = state["intent"]
@@ -197,33 +328,45 @@ def router_node(state: AgentState):
 
     elif intent == "reminder":
         return "reminder"
+
     elif intent == "list_reminders":
         return "list_reminders"
+
+    elif intent == "list_memories":
+        return "list_memories"
 
     elif intent == "research":
         return "research"
 
     elif intent == "document":
         return "document"
+
     elif intent == "update_reminder":
         return "update_reminder"
-    
+
     elif intent == "delete_reminder":
         return "delete_reminder"
 
     return "chatbot"
 
+
+# -------------------------------
+# DELETE REMINDER
+# -------------------------------
+
 def delete_reminder_node(state: AgentState):
+
     message = state["messages"][-1].content
     user_id = state["user_id"]
-    import re
 
     match = re.search(r"\b\d+\b", message)
 
     if not match:
         response = "Please provide the reminder ID you want to delete."
+
     else:
         reminder_id = int(match.group())
+
         from app.database.reminders import delete_reminder
 
         deleted = delete_reminder(user_id, reminder_id)
@@ -232,18 +375,20 @@ def delete_reminder_node(state: AgentState):
             response = f"Successfully deleted reminder {reminder_id}."
         else:
             response = f"I couldn't find reminder {reminder_id}."
-    from langchain_core.messages import AIMessage
 
-    return {"messages": [AIMessage(content=response)]}
+    return {
+        "messages": [AIMessage(content=response)]
+    }
 
-    # We'll extract the reminder ID from the user's message next.
-    
+
+# -------------------------------
+# UPDATE REMINDER
+# -------------------------------
+
 def update_reminder_node(state: AgentState):
 
     message = state["messages"][-1].content
     user_id = state["user_id"]
-
-    import re
 
     match = re.search(r"\b\d+\b", message)
 
@@ -257,7 +402,10 @@ def update_reminder_node(state: AgentState):
         new_time = details.get("reminder_time")
 
         if not new_time:
-            response = "I couldn't understand the new date and time. Please try again."
+            response = (
+                "I couldn't understand the new date and time. "
+                "Please try again."
+            )
 
         else:
             from app.database.reminders import update_reminder
@@ -269,11 +417,12 @@ def update_reminder_node(state: AgentState):
             )
 
             if updated:
-                response = f"Successfully rescheduled reminder {reminder_id} to {new_time}."
+                response = (
+                    f"Successfully rescheduled reminder "
+                    f"{reminder_id} to {new_time}."
+                )
             else:
                 response = f"I couldn't find reminder {reminder_id}."
-
-    from langchain_core.messages import AIMessage
 
     return {
         "messages": [AIMessage(content=response)]
