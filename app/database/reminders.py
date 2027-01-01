@@ -68,3 +68,22 @@ def delete_reminder(user_id, reminder_id):
     conn.close()
 
     return deleted
+
+def update_reminder(user_id, reminder_id, new_time):
+
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        UPDATE reminders
+        SET reminder_time = ?
+        WHERE user_id = ? AND id = ?
+    """, (new_time, user_id, reminder_id))
+
+    conn.commit()
+
+    updated = cursor.rowcount > 0
+
+    conn.close()
+
+    return updated

@@ -27,3 +27,15 @@ print("\n--- DELETE REMINDER TEST ---")
 deleted = delete_reminder("tia_reminder_test", 2)
 
 print("Deleted:", deleted)
+
+from app.database.reminders import update_reminder
+
+print("\n--- UPDATE REMINDER TEST ---")
+
+updated = update_reminder(
+    "tia_reminder_test",
+    4,
+    "2027-01-02T19:00:00+05:30"
+)
+
+print("Updated:", updated)

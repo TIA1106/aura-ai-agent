@@ -46,7 +46,13 @@ def extract_reminder_details(message: str):
             if isinstance(block, dict)
         )
 
-    return json.loads(content)
+    try:
+        return json.loads(content)
+    except (json.JSONDecodeError, TypeError):
+        return {
+        "task": None,
+        "reminder_time": None
+    }
 
 def reminder_node(state: AgentState):
 
@@ -131,6 +137,7 @@ def intent_detector_node(state: AgentState):
     - document
     - list_reminders
     - delete_reminder
+    - update_reminder
 
     User message: {latest_message}
 
@@ -156,7 +163,8 @@ def intent_detector_node(state: AgentState):
         "research",
         "document",
         "list_reminders",
-        "delete_reminder"
+        "delete_reminder",
+        "update_reminder"
     }
 
     if intent not in valid_intents:
@@ -183,6 +191,8 @@ def router_node(state: AgentState):
 
     elif intent == "document":
         return "document"
+    elif intent == "update_reminder":
+        return "update_reminder"
     
     elif intent == "delete_reminder":
         return "delete_reminder"
@@ -213,3 +223,44 @@ def delete_reminder_node(state: AgentState):
     return {"messages": [AIMessage(content=response)]}
 
     # We'll extract the reminder ID from the user's message next.
+    
+def update_reminder_node(state: AgentState):
+
+    message = state["messages"][-1].content
+    user_id = state["user_id"]
+
+    import re
+
+    match = re.search(r"\b\d+\b", message)
+
+    if not match:
+        response = "Please provide the reminder ID you want to reschedule."
+
+    else:
+        reminder_id = int(match.group())
+
+        details = extract_reminder_details(message)
+        new_time = details.get("reminder_time")
+
+        if not new_time:
+            response = "I couldn't understand the new date and time. Please try again."
+
+        else:
+            from app.database.reminders import update_reminder
+
+            updated = update_reminder(
+                user_id,
+                reminder_id,
+                new_time
+            )
+
+            if updated:
+                response = f"Successfully rescheduled reminder {reminder_id} to {new_time}."
+            else:
+                response = f"I couldn't find reminder {reminder_id}."
+
+    from langchain_core.messages import AIMessage
+
+    return {
+        "messages": [AIMessage(content=response)]
+    }
