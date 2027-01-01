@@ -1,7 +1,9 @@
 from fastapi import FastAPI
 from pydantic import BaseModel, Field, field_validator
 from app.agent.service import chat_with_aura
+from app.api.webhook import router as webhook_router
 app = FastAPI()
+app.include_router(webhook_router)
 class ChatRequest(BaseModel):
     user_id: str = Field(min_length=1)
     message: str = Field(min_length=1)
