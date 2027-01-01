@@ -1,9 +1,12 @@
 from apscheduler.schedulers.background import BackgroundScheduler
-
+from app.notifications import send_notification
 from app.database.reminders import (
     get_due_reminders,
     mark_reminder_completed
 )
+
+# Create scheduler
+scheduler = BackgroundScheduler()
 
 
 def check_reminders():
@@ -12,12 +15,16 @@ def check_reminders():
     for reminder in due_reminders:
         reminder_id, user_id, task, reminder_time = reminder
 
-        print(f"\nAURA REMINDER for {user_id}: {task}")
+        try:
+            send_notification(
+                user_id,
+                f"Reminder: {task}"
+            )
 
-        mark_reminder_completed(reminder_id)
+            mark_reminder_completed(reminder_id)
 
-
-scheduler = BackgroundScheduler()
+        except Exception as e:
+            print(f"Notification failed: {e}")
 
 
 def start_scheduler():
