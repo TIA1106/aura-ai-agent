@@ -10,7 +10,10 @@ from langchain_core.messages import (
 from app.agent.state import AgentState
 from app.database.memory import (
     save_memory,
-    format_memories
+    format_memories,
+    get_memories,
+    delete_memory,
+    delete_all_memories
 )
 from app.database.reminders import (
     save_reminder,
@@ -217,7 +220,52 @@ def list_memories_node(state: AgentState):
         ]
     }
 
+def delete_memory_node(state: AgentState):
 
+    user_id = state["user_id"]
+    message = state["messages"][-1].content.lower().strip()
+
+    # Confirm bulk deletion
+    if message in [
+        "yes, forget everything",
+        "yes forget everything",
+        "confirm deletion",
+        "yes, delete everything"
+    ]:
+        deleted_count = delete_all_memories(user_id)
+
+        response = (
+            f"Done! I've forgotten all {deleted_count} "
+            "saved memories about you."
+        )
+
+    # Start bulk deletion confirmation
+    elif any(phrase in message for phrase in [
+        "forget everything",
+        "forget all",
+        "delete all memories",
+        "clear all memories"
+    ]):
+        memories = get_memories(user_id)
+
+        if not memories:
+            response = "I don't have any saved memories to delete."
+        else:
+            response = (
+                f"You have {len(memories)} saved memories. "
+                "Are you sure you want me to forget all of them? "
+                "Please reply 'yes, forget everything' to confirm."
+            )
+
+    else:
+        response = (
+            "Which specific memory would you like me to forget? "
+            "You can first ask me to list your memories."
+        )
+
+    return {
+        "messages": [AIMessage(content=response)]
+    }
 # -------------------------------
 # CHATBOT
 # -------------------------------
@@ -272,6 +320,8 @@ def intent_detector_node(state: AgentState):
     - delete_reminder
     - list_memories
     - update_reminder
+    - delete_memory: The user wants AURA to forget or delete
+  something it remembers about them.
 
     Use list_memories when the user asks what you remember
     about them or asks to see their saved personal information.
@@ -302,7 +352,8 @@ def intent_detector_node(state: AgentState):
         "list_reminders",
         "delete_reminder",
         "update_reminder",
-        "list_memories"
+        "list_memories",
+        "delete_memory"
     }
 
     if intent not in valid_intents:
@@ -331,6 +382,8 @@ def router_node(state: AgentState):
 
     elif intent == "list_reminders":
         return "list_reminders"
+    elif intent == "delete_memory":
+        return "delete_memory"
 
     elif intent == "list_memories":
         return "list_memories"

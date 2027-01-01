@@ -106,3 +106,19 @@ def format_memories(user_id):
         f"- {memory[1]}"
         for memory in memories
     )
+    
+def delete_all_memories(user_id):
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        DELETE FROM user_memory
+        WHERE user_id = ?
+    """, (user_id,))
+
+    deleted_count = cursor.rowcount
+
+    conn.commit()
+    conn.close()
+
+    return deleted_count
