@@ -87,3 +87,49 @@ def update_reminder(user_id, reminder_id, new_time):
     conn.close()
 
     return updated
+
+from datetime import datetime
+
+def get_due_reminders():
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT id, user_id, task, reminder_time
+        FROM reminders
+        WHERE status = 'pending'
+    """)
+
+    reminders = cursor.fetchall()
+    conn.close()
+
+    now = datetime.now().astimezone()
+
+    due_reminders = []
+
+    for reminder in reminders:
+        reminder_id, user_id, task, reminder_time = reminder
+
+        scheduled_time = datetime.fromisoformat(reminder_time)
+
+        if scheduled_time.tzinfo is None:
+                scheduled_time = scheduled_time.astimezone()
+
+        if scheduled_time <= now:
+            due_reminders.append(reminder)
+
+    return due_reminders
+
+
+def mark_reminder_completed(reminder_id):
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        UPDATE reminders
+        SET status = 'completed'
+        WHERE id = ?
+    """, (reminder_id,))
+
+    conn.commit()
+    conn.close()
